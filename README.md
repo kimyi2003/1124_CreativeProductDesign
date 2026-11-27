@@ -100,13 +100,13 @@ Before every push, review changed files and confirm that **.env and your API key
 
 ## 6. Challenge: give Ella session memory
 
-The original app intentionally has **no conversation memory**. The browser displays earlier messages, but the server currently sends **only the newest prompt** to the Agent. Try this before changing any code:
+The original app intentionally had **no conversation memory**. The browser displayed earlier messages, but the server sent **only the newest prompt** to the Agent. Use these two prompts to compare the original and updated versions:
 
 > User: I have a dog named Cookie.
 >
 > User: What is my dog's name?
 
-Today, the second request does not automatically contain the first one. Your task is to use **Copilot, Codex, or another AI-assisted coding tool** to design and implement **session memory**: Ella should use previous turns in the **same conversation** when responding.
+In the original app, the second request did not contain the first one. The challenge is to use **Copilot, Codex, or another AI-assisted coding tool** to implement **session memory**, so Ella can use previous turns in the **same conversation** when responding.
 
 **Minimum acceptance criteria:**
 
@@ -116,6 +116,30 @@ Today, the second request does not automatically contain the first one. Your tas
 - The original web chat still works after your changes.
 
 Start by asking your coding assistant to **inspect `src/index.js` and `public/app.js`, propose an implementation plan, then make changes**. Test the result rather than assuming generated code is correct. Persistent memory across browser sessions is an **optional extension**, not a requirement for the first challenge.
+
+### Session memory implementation plan
+
+#### Goal
+
+Ella can use earlier messages and replies to answer follow-up questions in the same conversation. Opening a new tab or reloading the page starts a new conversation with an empty history.
+
+#### Architecture
+
+Each loaded page keeps the latest 10 successful turns in its own JavaScript array. A turn contains the user's message and Ella's reply. When the user sends a question, the browser posts `{ prompt, history }` to `/api/chat`. If the request would exceed the server's JSON body limit, the browser leaves out the oldest turns first. The server validates the history and passes the previous messages in order, followed by the new prompt, to `ellaAgent`. Each request carries its own history, and the server uses it for that request only.
+
+#### Changes
+
+- `public/app.js` will send the page's history with each prompt. It will add a complete turn after receiving a successful text reply and trim the history to the latest 10 turns. Failed requests and the temporary “Thinking...” message stay out of the history.
+- `src/index.js` will accept optional `history`, validate the message format and the alternating `user` and `assistant` roles, and use the Agents SDK's `user()` and `assistant()` helpers to build the Agent input. Requests with only `{ prompt }` will still work, and the endpoint will continue to return `{ response }` on success.
+
+#### Validation
+
+The original app acknowledged Cookie on the first request, then said it had not been told the dog's name on the second. Use this baseline when running the checks below.
+
+1. **Cookie test.** In a fresh page, send the two Cookie prompts above. Ella should answer `Cookie`. In the browser's Network panel, check that the second `/api/chat` request contains the first user message and Ella's reply in `history`.
+2. **Multi-turn conversation.** After the Cookie test, tell Ella “My dog's favorite toy is a blue ball,” then ask for your dog's name and favorite toy. She should recall both `Cookie` and the blue ball.
+3. **Conversation isolation.** Tell Ella your dog is named Cookie in tab A and Mochi in tab B. Ask for the dog's name in each tab and check that Ella gives the name from that tab. Reload tab A and check that its first request has an empty `history`. Tab B should still remember Mochi.
+4. **Existing behavior.** Check that Ella's profile and greeting load, Enter sends a message, Shift+Enter inserts a newline, and the input is disabled while a reply is pending. Send a blank `prompt` to `/api/chat` and expect HTTP `400`. Send a valid `{ prompt }` without `history` and expect `{ response }`. Simulate a failed request, then check that the page shows an error, re-enables input, and leaves the failed turn out of the next request's `history`.
 
 Commit and push your working result:
 

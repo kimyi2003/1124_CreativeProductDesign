@@ -27,6 +27,11 @@ const initialMessage = document.querySelector("#initialMessage");
 let persona = null;
 let personaImage = "";
 
+// Each loaded page starts its own conversation with an empty history.
+const history = [];
+const maxHistoryTurns = 10;
+const maxChatBodyBytes = 100 * 1024; // The Express JSON body limit.
+
 // Move the conversation window to the newest message.
 function scrollToLatest() {
   conversation.scrollTop = conversation.scrollHeight;
@@ -143,14 +148,25 @@ async function submitPrompt() {
   });
 
   try {
-    // POST sends data to the server. JSON.stringify() converts a JavaScript
-    // object into JSON text for the HTTP request body.
+    // Leave room for the new prompt by dropping the oldest complete turns
+    // from this request if a long conversation would exceed the body limit.
+    const encoder = new TextEncoder();
+    const recentHistory = history.slice();
+    let body = JSON.stringify({ prompt, history: recentHistory });
+    while (recentHistory.length && encoder.encode(body).length > maxChatBodyBytes) {
+      recentHistory.splice(0, 2);
+      body = JSON.stringify({ prompt, history: recentHistory });
+    }
+    if (encoder.encode(body).length > maxChatBodyBytes) {
+      body = JSON.stringify({ prompt });
+    }
+
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ prompt }),
+      body,
     });
 
     const data = await response.json();
@@ -158,6 +174,12 @@ async function submitPrompt() {
     if (!response.ok) {
       throw new Error(data.error || "Chat request failed.");
     }
+
+    history.push(
+      { role: "user", content: prompt },
+      { role: "assistant", content: data.response }
+    );
+    if (history.length > maxHistoryTurns * 2) history.splice(0, 2);
 
     // Replace the temporary Thinking message with the real Agent response.
     thinkingMessage.bubble.classList.remove("thinking-bubble");

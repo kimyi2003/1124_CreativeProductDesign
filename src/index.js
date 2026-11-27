@@ -16,8 +16,8 @@ import { fileURLToPath } from "node:url";
 // Express is the web-server framework used in this demo.
 import express from "express";
 
-// run() executes an Agent from the OpenAI Agents SDK.
-import { run } from "@openai/agents";
+// The OpenAI Agents SDK runs Ella and builds messages with explicit roles.
+import { assistant, run, user } from "@openai/agents";
 
 // Import both the Persona data and the Agent built from that data.
 import { ellaAgent, persona } from "./agent.js";
@@ -61,7 +61,7 @@ app.get("/api/persona", (_req, res) => {
   res.json(publicPersona);
 });
 
-// POST /api/chat receives one interview question from the browser.
+// POST /api/chat receives a question and optional conversation history.
 app.post("/api/chat", async (req, res) => {
   // Validate that req.body.prompt exists and is a string.
   // Optional chaining (?.) avoids an error if req.body is missing.
@@ -71,11 +71,30 @@ app.post("/api/chat", async (req, res) => {
     return res.status(400).json({ error: "Prompt cannot be empty." });
   }
 
+  const { history = [] } = req.body;
+  const maxHistoryTurns = 10;
+  if (
+    !Array.isArray(history) ||
+    history.length > maxHistoryTurns * 2 ||
+    history.length % 2 !== 0 ||
+    history.some((message, index) =>
+      message?.role !== (index % 2 === 0 ? "user" : "assistant") ||
+      typeof message.content !== "string" ||
+      !message.content.trim()
+    )
+  ) {
+    return res.status(400).json({ error: "History must contain up to 10 complete chat turns." });
+  }
+
   try {
-    // Run the Persona Agent using this one prompt as input.
-    // At this stage the demo is intentionally stateless: each request is
-    // independent and previous interview turns are not sent automatically.
-    const result = await run(ellaAgent, prompt);
+    const messages = history.map(({ role, content }) =>
+      role === "user" ? user(content) : assistant(content)
+    );
+    messages.push(user(prompt));
+    const result = await run(ellaAgent, messages);
+    if (typeof result.finalOutput !== "string" || !result.finalOutput.trim()) {
+      throw new Error("Agent returned no text response.");
+    }
 
     // Send only the final text response back to the browser as JSON.
     return res.json({ response: result.finalOutput });
